@@ -694,7 +694,7 @@ async function loadTexs(){MD.tex=[];for(const k of MD.pomFiles){try{const im=awa
 function initGL(){const cv=$("mcv"),gl=cv.getContext("webgl",{antialias:true,preserveDrawingBuffer:true});if(!gl)throw"WebGL tidak tersedia";
  const sh=(t,src)=>{const s=gl.createShader(t);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw gl.getShaderInfoLog(s);return s},pr=gl.createProgram();
  gl.attachShader(pr,sh(gl.VERTEX_SHADER,"attribute vec3 p,n;attribute vec2 t;uniform mat4 vp;varying vec3 vn;varying vec2 vt;void main(){gl_Position=vp*vec4(p,1.);vn=n;vt=t;}"));
- gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,"precision mediump float;varying vec3 vn;varying vec2 vt;uniform sampler2D tx;uniform vec4 col;uniform float useTex,lit;void main(){vec4 c=useTex>.5?texture2D(tx,vt):col;float l=lit>.5?.4+.6*max(dot(normalize(vn),normalize(vec3(.4,.7,.6))),0.):1.;if(c.a<.1)discard;gl_FragColor=vec4(c.rgb*l,1.);}"));
+ gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,"precision mediump float;varying vec3 vn;varying vec2 vt;uniform sampler2D tx;uniform vec4 col;uniform float useTex,lit;void main(){vec4 c=useTex>.5?texture2D(tx,vt):col;float l=lit>.5?.82+.18*max(dot(normalize(vn),normalize(vec3(.4,.7,.6))),0.):1.;if(c.a<.1)discard;gl_FragColor=vec4(c.rgb*l,1.);}"));
  gl.linkProgram(pr);gl.useProgram(pr);GL={gl,cv,pr,loc:{p:gl.getAttribLocation(pr,"p"),n:gl.getAttribLocation(pr,"n"),t:gl.getAttribLocation(pr,"t")},u:n=>gl.getUniformLocation(pr,n),orig:[],neu:null,bones:null};
  gl.enable(gl.DEPTH_TEST);const ptr=new Map();let pd=0;
  cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);ptr.set(e.pointerId,[e.clientX,e.clientY]);pd=0};cv.onpointerup=cv.onpointercancel=e=>ptr.delete(e.pointerId);
@@ -3627,6 +3627,48 @@ if(B){
 })();
 </script>
 
+<script>
+/* v5.9 — warna & tekstur GLB: semua material digabung ke atlas 2048, baseColorFactor diterapkan */
+(()=>{const prev=window.loadGlb;
+const srgb=v=>Math.round(255*(v<=0.0031308?12.92*v:1.055*Math.pow(v,1/2.4)-0.055));
+window.loadGlb=async function(buf){const R=await prev(buf),{J,B}=glbParts(buf);
+ if(!R.VM||!R.VM.length)return R;
+ const info=new Map();
+ for(let t=0;t<R.I.length;t+=3){const m=R.VM[R.I[t]];let e=info.get(m);if(!e)info.set(m,e={m,n:0,v:new Set()});e.n++;for(let k=0;k<3;k++)e.v.add(R.I[t+k])}
+ const bms=new Map(),list=[...info.values()];
+ for(const e of list){const M=(J.materials||[])[e.m]||{},p=M.pbrMetallicRoughness||{},sg=(M.extensions||{}).KHR_materials_pbrSpecularGlossiness||{};
+  const tx=p.baseColorTexture||sg.diffuseTexture||M.emissiveTexture,f=p.baseColorFactor||sg.diffuseFactor||[1,1,1,1];
+  e.col=f.slice(0,3).map(srgb);e.opaque=!M.alphaMode||M.alphaMode=="OPAQUE";e.a=f[3]==null?1:f[3];e.bm=null;
+  if(tx){const T=J.textures[tx.index],src=T.source!=null?T.source:((T.extensions||{}).EXT_texture_webp||{}).source,im=J.images[src];
+   if(im&&im.bufferView!=null){if(!bms.has(src)){const v=J.bufferViews[im.bufferView],o=v.byteOffset||0;
+      bms.set(src,await createImageBitmap(new Blob([B.slice(o,o+v.byteLength)],{type:im.mimeType||"image/png"}),{premultiplyAlpha:"none",colorSpaceConversion:"none"}))}
+    e.bm=bms.get(src)}}
+  const tr=tx&&(tx.extensions||{}).KHR_texture_transform,o=(tr&&tr.offset)||[0,0],s=(tr&&tr.scale)||[1,1],r=(tr&&tr.rotation)||0;
+  e.uv=new Map();let a=1e9,b=1e9,c=-1e9,d=-1e9;
+  for(const v of e.v){const u=R.T[v*2]*s[0],w=R.T[v*2+1]*s[1],x=Math.cos(r)*u+Math.sin(r)*w+o[0],y=-Math.sin(r)*u+Math.cos(r)*w+o[1];e.uv.set(v,[x,y]);a=Math.min(a,x);b=Math.min(b,y);c=Math.max(c,x);d=Math.max(d,y)}
+  e.u0=Math.floor(a+.001);e.v0=Math.floor(b+.001);e.ru=Math.max(1,Math.min(4,Math.ceil(c-.001)-e.u0));e.rv=Math.max(1,Math.min(4,Math.ceil(d-.001)-e.v0));
+  e.wt=e.bm?e.n:Math.max(1,e.n*.02)}
+ const S=2048,cv=document.createElement("canvas");cv.width=cv.height=S;const cx=cv.getContext("2d",{willReadFrequently:true});cx.imageSmoothingQuality="high";
+ const split=(L,x,y,w,h)=>{if(L.length==1){L[0].r=[x,y,w,h];return}
+  const tot=L.reduce((s,e)=>s+e.wt,0);let acc=0,i=0;while(i<L.length-1&&(i==0||acc+L[i].wt/2<tot/2))acc+=L[i++].wt;
+  const q=Math.max(.12,Math.min(.88,acc/tot));
+  if(w>=h){const a=Math.round(w*q);split(L.slice(0,i),x,y,a,h);split(L.slice(i),x+a,y,w-a,h)}
+  else{const a=Math.round(h*q);split(L.slice(0,i),x,y,w,a);split(L.slice(i),x,y+a,w,h-a)}};
+ list.sort((a,b)=>b.wt-a.wt);split(list,0,0,S,S);
+ const single=list.length==1;
+ for(const e of list){const[x,y,w,h]=e.r,p=single?0:4,iw=w-2*p,ih=h-2*p,tw=iw/e.ru,th=ih/e.rv;
+  cx.save();cx.beginPath();cx.rect(x,y,w,h);cx.clip();
+  if(e.bm){for(let j=-1;j<=e.rv;j++)for(let i=-1;i<=e.ru;i++){if(single&&(i<0||j<0||i==e.ru||j==e.rv))continue;cx.drawImage(e.bm,x+p+i*tw,y+p+j*th,tw,th)}}
+  else{cx.fillStyle=`rgb(${e.col})`;cx.fillRect(x,y,w,h)}
+  cx.restore();
+  const tint=e.bm&&e.col.some(c=>c<255);
+  if(tint||e.opaque||e.a<1){const d=cx.getImageData(x,y,w,h),a=d.data;
+   for(let k=0;k<a.length;k+=4){if(tint){a[k]=a[k]*e.col[0]/255;a[k+1]=a[k+1]*e.col[1]/255;a[k+2]=a[k+2]*e.col[2]/255}a[k+3]=e.opaque?255:a[k+3]*e.a}
+   cx.putImageData(d,x,y)}
+  for(const[v,[u,t]]of e.uv){const uu=Math.max(0,Math.min(1,(u-e.u0)/e.ru)),vv=Math.max(0,Math.min(1,(t-e.v0)/e.rv));R.T[v*2]=(x+p+uu*iw)/S;R.T[v*2+1]=(y+p+vv*ih)/S}}
+ R.img=await createImageBitmap(cv,{premultiplyAlpha:"none"});return R};
+})();
+</script>
 <button id="pwaBtn" hidden style="position:fixed;right:14px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:99999;padding:12px 18px;border:0;border-radius:99px;background:#1f6feb;color:#fff;font-weight:700">Instal aplikasi</button>
 <script>
 (()=>{const b=document.getElementById("pwaBtn");let p;
